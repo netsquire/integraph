@@ -1,7 +1,7 @@
 package kg.model
 
-import upickle.default.macroRW
-import upickle.legacy.ReadWriter
+import io.circe.{Decoder, Encoder}
+import io.circe.generic.semiauto._
 
 // Type flow:
 // 1. LLM generates StructuredOutput (context + graph as list of maps)
@@ -9,75 +9,96 @@ import upickle.legacy.ReadWriter
 // 3. StructuredOutputDTO is converted to KnowledgeGraph (with Node and Link)
 // 4. KnowledgeGraph is converted to KGUI object for visualization, reasoning, etc.
 
-class Label(id: Int, name: String, desc: Option[String]) {
-  def this() = this(0, "_label_", None) // Default constructor for Jackson
-  def this(id: Int, name: String) = this(id, name, None)
+final case class Label(id: Int, name: String, desc: Option[String])
+object Label {
+  implicit val decoder: Decoder[Label] = deriveDecoder[Label]
+  implicit val encoder: Encoder[Label] = deriveEncoder[Label]
 }
 
-class Tag(id: Int, name: String, desc: Option[String]) {
-  def this() = this(0, "_label_", None) // Default constructor for Jackson
-  def this(id: Int, name: String) = this(id, name, None)
+sealed trait Pointable:
+  def id: Int
+  def label: Label
+
+  given Decoder[Pointable] = deriveDecoder
+  given Encoder[Pointable] = deriveEncoder
+
+//  object Pointable {
+//    implicit val decoder: Decoder[Pointable] = deriveDecoder[Pointable]
+//    implicit val encoder: Encoder[Pointable] = deriveEncoder[Pointable]
+//  }
+
+case class Node(id: Int, label: Label) extends Pointable
+object Node {
+  implicit val decoder: Decoder[Node] = deriveDecoder[Node]
+  implicit val encoder: Encoder[Node] = deriveEncoder[Node]
+
+  // Option B: Scala 3 syntax
+  // given Decoder[Graph] = deriveDecoder
+  // given Encoder[Graph] = deriveEncoder
 }
 
-case class Node(id: Int, name: String, labels: Option[List[Label]], links: Option[List[Link]], tags: Option[List[Tag]]) {
-  def this() = this(0, "_node_", None, None, None) // Default constructor for Jackson
-  def this(id: Int, name: String) = this(id, name, None, None, None)
-}
-//object Node { implicit val rw: ReadWriter[Node] = macroRW }
-
-case class Link(subjectId: Int, objectId: Int, relation: Label, weight: Option[Double], labels: Option[List[Label]], tags: Option[List[Tag]]) {
-  def this() = this(0, 0, new Label(0, "_link_"), None, None, None)
-  def this(subjectId: Int, objectId: Int, relation: Label) = this(subjectId, objectId, relation, None, None, None)
-}
-case class Relation(subjectId: Node, objectId: Node, edge: Label, weight: Option[Double], labels: Option[List[Label]], tags: Option[List[Tag]])
-//object Link { implicit val rw: ReadWriter[Link] = macroRW }
-
-case class Graph(var name: Option[String],
-            var rootNode: Option[Node],
-            var contexts: Option[List[Context]],
-            var links: List[Link],
-            var nodes: List[Node]) {
-  def this() = this(None, None, None, Nil, Nil) // Default constructor for Jackson
-  def setName(name: String): Unit = this.name = Some(name)
-  def setRoot(root: Node): Unit = this.rootNode = Some(root)
-  def setLinks(links: List[Link]): Unit = this.links = links
-  def setNodes(nodes: List[Node]): Unit = this.nodes = nodes
-  def setContexts(contexts: List[Context]): Unit = this.contexts = Some(contexts)
+case class VisibleNode(id: Int, label: Label, displayName: String, color: String, size: Int, desc: String) extends Pointable
+object VisibleNode {
+  implicit val decoder: Decoder[VisibleNode] = deriveDecoder[VisibleNode]
+  implicit val encoder: Encoder[VisibleNode] = deriveEncoder[VisibleNode]
 }
 
-// Schema Mapping:
-//            contexts: [id, name]
-//            concepts: [concept_id, label, context_id]
-//            links: [source_id, relation, target_id, weight]
+sealed trait Linkable:
+  def subj: Pointable
+  def predicate: Label
+  def obj: Pointable
 
-//@JsonFormat(shape = JsonFormat.Shape.ARRAY)
-//@JsonPropertyOrder(Array("id", "name"))
-case class Context(id: Int, name: String)
+case class Link(subj: Pointable, predicate: Label, obj: Pointable,
+                weight: Option[Double], labels: Option[List[Label]]
+               ) extends Linkable
+object Link {
+  implicit val decoder: Decoder[Link] = deriveDecoder[Link]
+  implicit val encoder: Encoder[Link] = deriveEncoder[Link]
+}
 
-//@JsonFormat(shape = JsonFormat.Shape.ARRAY)
-//@JsonPropertyOrder(Array("id", "notion", "contextId"))
-case class Concept(id: Int, notion: String, contextId: Int)
+case class VisibleLink(subj: Pointable, predicate: Label, obj: Pointable,
+                       weight: Option[Double], labels: Option[List[Label]],
+                       size: Int, color: String
+               ) extends Linkable
+object VisibleLink {
+  implicit val decoder: Decoder[VisibleLink] = deriveDecoder[VisibleLink]
+  implicit val encoder: Encoder[VisibleLink] = deriveEncoder[VisibleLink]
+}
 
-//@JsonFormat(shape = JsonFormat.Shape.ARRAY)
-//@JsonPropertyOrder(Array("sourceId", "relation", "targetId", "weight"))
-case class LinkDTO(sourceId: Int, relation: String, targetId: Int, weight: Option[Double])
+case class Concept(
+                    id: Int,
+                    label: Label,
+                    desc: Option[String] = None
+                  )
 
-//@JsonFormat(shape = JsonFormat.Shape.ARRAY)
-//@JsonPropertyOrder(Array("contexts", "concepts", "links"))
-case class StructuredOutputDTO(contexts: List[Context], concepts: List[Concept], links: List[LinkDTO])
+sealed trait Meaningful
 
+case class Graph(
+                  links: List[Link],
+                  nodes: List[Node]
+                ) extends Meaningful
+object Graph {
+  implicit val decoder: Decoder[Graph] = deriveDecoder[Graph]
+  implicit val encoder: Encoder[Graph] = deriveEncoder[Graph]
+}
 
-/** ******** JSON structure for a structured output **********
- * {
- * "context": "string",
- * "graph": [{"concept1":"link1"}, {"concept2":"link2"}, ...],
- * }
- * DTO for structured output from LLMs
- */
+object Pointable {
+  implicit val decoder: Decoder[Pointable] = deriveDecoder[Pointable]
+  implicit val encoder: Encoder[Pointable] = deriveEncoder[Pointable]
 
-case class StructuredOutput(
-                             //@JsonProperty("context")
-                             val context: String,
-                             //@JsonProperty("graph")
-                             val graph: List[Map[String, String]]
-                           )
+}
+
+case class VisibleGraph(
+                        nodes: List[VisibleNode],
+                        links: List[VisibleLink],
+                        displayName: String,
+                        nodeColor: String,
+                        linkColor: String,
+                        desc: String
+                        ) extends Meaningful
+object VisibleGraph {
+  implicit val decoder: Decoder[VisibleGraph] = deriveDecoder[VisibleGraph]
+  implicit val encoder: Encoder[VisibleGraph] = deriveEncoder[VisibleGraph]
+}
+
+case class StructuredOutput(context: String, graph: List[Map[String, String]])
